@@ -48,7 +48,7 @@ def test_offline_demo_builds_searchable_index_and_report(monkeypatch, tmp_path):
 @pytest.mark.parametrize('namespace', ['', ' xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"'])
 def test_real_sitemap_xml_works_without_optional_parser(namespace):
     response = SimpleNamespace(
-        status_code=200, url='https://example.com/sitemap.xml',
+        status_code=200, url='https://example.com/sitemap.xml', close=lambda: None,
         text=f'<urlset{namespace}><url><loc>https://example.com/items?page=2</loc></url></urlset>',
     )
     session = SimpleNamespace(get=lambda *args, **kwargs: response)
@@ -58,7 +58,7 @@ def test_real_sitemap_xml_works_without_optional_parser(namespace):
 
 @pytest.mark.parametrize('xml', ['<broken', '<sitemapindex><sitemap><loc>https://example.com/sub.xml</loc></sitemap></sitemapindex>'])
 def test_malformed_or_nested_sitemap_is_not_indexed_as_html(xml):
-    response = SimpleNamespace(status_code=200, url='https://example.com/sitemap.xml', text=xml)
+    response = SimpleNamespace(status_code=200, url='https://example.com/sitemap.xml', text=xml, close=lambda: None)
     session = SimpleNamespace(get=lambda *args, **kwargs: response)
 
     assert core._sitemap_candidates('https://example.com', session) == set()

@@ -1,0 +1,468 @@
+{
+  "version": 1,
+  "generation_id": "142f8ae609b14fc5910375871ec791b338b574318957eaa3c17cdbe4c9326ac9",
+  "queries": [
+    {
+      "id": "00-exact",
+      "text": "password",
+      "group": "exact",
+      "split": "holdout"
+    },
+    {
+      "id": "00-phrase",
+      "text": "recovery email",
+      "group": "phrase",
+      "split": "development"
+    },
+    {
+      "id": "00-paraphrase",
+      "text": "forgotten login secret",
+      "group": "paraphrase",
+      "split": "development"
+    },
+    {
+      "id": "00-zh",
+      "text": "重置密码",
+      "group": "zh",
+      "split": "development"
+    },
+    {
+      "id": "01-exact",
+      "text": "tokens",
+      "group": "exact",
+      "split": "holdout"
+    },
+    {
+      "id": "01-phrase",
+      "text": "replacement token",
+      "group": "phrase",
+      "split": "development"
+    },
+    {
+      "id": "01-paraphrase",
+      "text": "replace access credentials",
+      "group": "paraphrase",
+      "split": "development"
+    },
+    {
+      "id": "01-zh",
+      "text": "访问令牌",
+      "group": "zh",
+      "split": "development"
+    },
+    {
+      "id": "02-exact",
+      "text": "backup",
+      "group": "exact",
+      "split": "holdout"
+    },
+    {
+      "id": "02-phrase",
+      "text": "nightly archive",
+      "group": "phrase",
+      "split": "development"
+    },
+    {
+      "id": "02-paraphrase",
+      "text": "recover lost database",
+      "group": "paraphrase",
+      "split": "development"
+    },
+    {
+      "id": "02-zh",
+      "text": "恢复备份",
+      "group": "zh",
+      "split": "development"
+    },
+    {
+      "id": "03-exact",
+      "text": "expiry",
+      "group": "exact",
+      "split": "holdout"
+    },
+    {
+      "id": "03-phrase",
+      "text": "time to live",
+      "group": "phrase",
+      "split": "development"
+    },
+    {
+      "id": "03-paraphrase",
+      "text": "stale cached records",
+      "group": "paraphrase",
+      "split": "development"
+    },
+    {
+      "id": "03-zh",
+      "text": "缓存过期",
+      "group": "zh",
+      "split": "development"
+    },
+    {
+      "id": "04-exact",
+      "text": "filters",
+      "group": "exact",
+      "split": "holdout"
+    },
+    {
+      "id": "04-phrase",
+      "text": "document category",
+      "group": "phrase",
+      "split": "development"
+    },
+    {
+      "id": "04-paraphrase",
+      "text": "narrow matching results",
+      "group": "paraphrase",
+      "split": "development"
+    },
+    {
+      "id": "04-zh",
+      "text": "搜索过滤",
+      "group": "zh",
+      "split": "development"
+    },
+    {
+      "id": "05-exact",
+      "text": "audit",
+      "group": "exact",
+      "split": "holdout"
+    },
+    {
+      "id": "05-phrase",
+      "text": "administrative changes",
+      "group": "phrase",
+      "split": "development"
+    },
+    {
+      "id": "05-paraphrase",
+      "text": "review operator activity",
+      "group": "paraphrase",
+      "split": "development"
+    },
+    {
+      "id": "05-zh",
+      "text": "审计日志",
+      "group": "zh",
+      "split": "development"
+    },
+    {
+      "id": "06-exact",
+      "text": "retry",
+      "group": "exact",
+      "split": "holdout"
+    },
+    {
+      "id": "06-phrase",
+      "text": "exponential backoff",
+      "group": "phrase",
+      "split": "development"
+    },
+    {
+      "id": "06-paraphrase",
+      "text": "repeat unsuccessful jobs",
+      "group": "paraphrase",
+      "split": "development"
+    },
+    {
+      "id": "06-zh",
+      "text": "队列重试",
+      "group": "zh",
+      "split": "development"
+    },
+    {
+      "id": "07-exact",
+      "text": "certificates",
+      "group": "exact",
+      "split": "holdout"
+    },
+    {
+      "id": "07-phrase",
+      "text": "expiration date",
+      "group": "phrase",
+      "split": "development"
+    },
+    {
+      "id": "07-paraphrase",
+      "text": "renew encrypted connection identity",
+      "group": "paraphrase",
+      "split": "development"
+    },
+    {
+      "id": "07-zh",
+      "text": "证书续期",
+      "group": "zh",
+      "split": "development"
+    },
+    {
+      "id": "08-exact",
+      "text": "export",
+      "group": "exact",
+      "split": "holdout"
+    },
+    {
+      "id": "08-phrase",
+      "text": "CSV or JSON",
+      "group": "phrase",
+      "split": "development"
+    },
+    {
+      "id": "08-paraphrase",
+      "text": "download search matches",
+      "group": "paraphrase",
+      "split": "development"
+    },
+    {
+      "id": "08-zh",
+      "text": "导出文件",
+      "group": "zh",
+      "split": "development"
+    },
+    {
+      "id": "09-exact",
+      "text": "robots",
+      "group": "exact",
+      "split": "holdout"
+    },
+    {
+      "id": "09-phrase",
+      "text": "which pages",
+      "group": "phrase",
+      "split": "development"
+    },
+    {
+      "id": "09-paraphrase",
+      "text": "respect website access preferences",
+      "group": "paraphrase",
+      "split": "development"
+    },
+    {
+      "id": "09-zh",
+      "text": "抓取规则",
+      "group": "zh",
+      "split": "development"
+    },
+    {
+      "id": "10-exact",
+      "text": "roles",
+      "group": "exact",
+      "split": "holdout"
+    },
+    {
+      "id": "10-phrase",
+      "text": "read only",
+      "group": "phrase",
+      "split": "development"
+    },
+    {
+      "id": "10-paraphrase",
+      "text": "prevent document editing",
+      "group": "paraphrase",
+      "split": "development"
+    },
+    {
+      "id": "10-zh",
+      "text": "用户角色",
+      "group": "zh",
+      "split": "development"
+    },
+    {
+      "id": "11-exact",
+      "text": "scheduler",
+      "group": "exact",
+      "split": "holdout"
+    },
+    {
+      "id": "11-phrase",
+      "text": "nightly jobs",
+      "group": "phrase",
+      "split": "development"
+    },
+    {
+      "id": "11-paraphrase",
+      "text": "run tasks every evening",
+      "group": "paraphrase",
+      "split": "development"
+    },
+    {
+      "id": "11-zh",
+      "text": "任务计划",
+      "group": "zh",
+      "split": "development"
+    },
+    {
+      "id": "none-0",
+      "text": "volcano eruption",
+      "group": "no_answer",
+      "split": "holdout"
+    },
+    {
+      "id": "none-1",
+      "text": "quantum banana",
+      "group": "no_answer",
+      "split": "holdout"
+    },
+    {
+      "id": "none-2",
+      "text": "火星天气",
+      "group": "no_answer",
+      "split": "holdout"
+    },
+    {
+      "id": "none-3",
+      "text": "unlistedwidget",
+      "group": "no_answer",
+      "split": "holdout"
+    }
+  ],
+  "qrels": {
+    "00-exact": {
+      "b436ca5eac0beb6ad55a73dbc305f71b6f44b17583084c98a8fdfb2a57c3c64a": 1
+    },
+    "00-phrase": {
+      "b436ca5eac0beb6ad55a73dbc305f71b6f44b17583084c98a8fdfb2a57c3c64a": 1
+    },
+    "00-paraphrase": {
+      "b436ca5eac0beb6ad55a73dbc305f71b6f44b17583084c98a8fdfb2a57c3c64a": 1
+    },
+    "00-zh": {
+      "b436ca5eac0beb6ad55a73dbc305f71b6f44b17583084c98a8fdfb2a57c3c64a": 1
+    },
+    "01-exact": {
+      "f81bfab2e93b80211810a076879dc3da67bb5603c1498e982afade4366a6a33d": 1
+    },
+    "01-phrase": {
+      "f81bfab2e93b80211810a076879dc3da67bb5603c1498e982afade4366a6a33d": 1
+    },
+    "01-paraphrase": {
+      "f81bfab2e93b80211810a076879dc3da67bb5603c1498e982afade4366a6a33d": 1
+    },
+    "01-zh": {
+      "f81bfab2e93b80211810a076879dc3da67bb5603c1498e982afade4366a6a33d": 1
+    },
+    "02-exact": {
+      "9c1ffd4fef8b68fe3a4607953f555ddf20ae3b5a2fcd8018278c78c92d51ec2f": 1
+    },
+    "02-phrase": {
+      "9c1ffd4fef8b68fe3a4607953f555ddf20ae3b5a2fcd8018278c78c92d51ec2f": 1
+    },
+    "02-paraphrase": {
+      "9c1ffd4fef8b68fe3a4607953f555ddf20ae3b5a2fcd8018278c78c92d51ec2f": 1
+    },
+    "02-zh": {
+      "9c1ffd4fef8b68fe3a4607953f555ddf20ae3b5a2fcd8018278c78c92d51ec2f": 1
+    },
+    "03-exact": {
+      "e053ca9e5cf5efa399f3170b7fbb9f9205c7cab6a9f5d1161b3ff86f173c332a": 1
+    },
+    "03-phrase": {
+      "e053ca9e5cf5efa399f3170b7fbb9f9205c7cab6a9f5d1161b3ff86f173c332a": 1
+    },
+    "03-paraphrase": {
+      "e053ca9e5cf5efa399f3170b7fbb9f9205c7cab6a9f5d1161b3ff86f173c332a": 1
+    },
+    "03-zh": {
+      "e053ca9e5cf5efa399f3170b7fbb9f9205c7cab6a9f5d1161b3ff86f173c332a": 1
+    },
+    "04-exact": {
+      "600b9ea2d0a39beb08a725fcdc00db786b33fde04b90e9c40edc4c0884b8c38a": 1
+    },
+    "04-phrase": {
+      "600b9ea2d0a39beb08a725fcdc00db786b33fde04b90e9c40edc4c0884b8c38a": 1
+    },
+    "04-paraphrase": {
+      "600b9ea2d0a39beb08a725fcdc00db786b33fde04b90e9c40edc4c0884b8c38a": 1
+    },
+    "04-zh": {
+      "600b9ea2d0a39beb08a725fcdc00db786b33fde04b90e9c40edc4c0884b8c38a": 1
+    },
+    "05-exact": {
+      "3acd8567a86c27399b4c130eb7145bea3fcaf2409017aed05a4c60f706a700c2": 1
+    },
+    "05-phrase": {
+      "3acd8567a86c27399b4c130eb7145bea3fcaf2409017aed05a4c60f706a700c2": 1
+    },
+    "05-paraphrase": {
+      "3acd8567a86c27399b4c130eb7145bea3fcaf2409017aed05a4c60f706a700c2": 1
+    },
+    "05-zh": {
+      "3acd8567a86c27399b4c130eb7145bea3fcaf2409017aed05a4c60f706a700c2": 1
+    },
+    "06-exact": {
+      "bd63050cedd4a02ad395c76e3719329308cad7d14e4bb458e815414ba53d3f75": 1
+    },
+    "06-phrase": {
+      "bd63050cedd4a02ad395c76e3719329308cad7d14e4bb458e815414ba53d3f75": 1
+    },
+    "06-paraphrase": {
+      "bd63050cedd4a02ad395c76e3719329308cad7d14e4bb458e815414ba53d3f75": 1
+    },
+    "06-zh": {
+      "bd63050cedd4a02ad395c76e3719329308cad7d14e4bb458e815414ba53d3f75": 1
+    },
+    "07-exact": {
+      "9f06c9509d6639a95e706a8721d188e9e0fc0bd5cf2f2103342023a9dbd566aa": 1
+    },
+    "07-phrase": {
+      "9f06c9509d6639a95e706a8721d188e9e0fc0bd5cf2f2103342023a9dbd566aa": 1
+    },
+    "07-paraphrase": {
+      "9f06c9509d6639a95e706a8721d188e9e0fc0bd5cf2f2103342023a9dbd566aa": 1
+    },
+    "07-zh": {
+      "9f06c9509d6639a95e706a8721d188e9e0fc0bd5cf2f2103342023a9dbd566aa": 1
+    },
+    "08-exact": {
+      "64655e377da9bdfc3fa58eb147b5b0e2302955fae06ae09c4bd5d224b8c1b34c": 1
+    },
+    "08-phrase": {
+      "64655e377da9bdfc3fa58eb147b5b0e2302955fae06ae09c4bd5d224b8c1b34c": 1
+    },
+    "08-paraphrase": {
+      "64655e377da9bdfc3fa58eb147b5b0e2302955fae06ae09c4bd5d224b8c1b34c": 1
+    },
+    "08-zh": {
+      "64655e377da9bdfc3fa58eb147b5b0e2302955fae06ae09c4bd5d224b8c1b34c": 1
+    },
+    "09-exact": {
+      "81db2de1435bb01bcc41a41e0873c537573135823e14ee5688ec3704dc92854e": 1
+    },
+    "09-phrase": {
+      "81db2de1435bb01bcc41a41e0873c537573135823e14ee5688ec3704dc92854e": 1
+    },
+    "09-paraphrase": {
+      "81db2de1435bb01bcc41a41e0873c537573135823e14ee5688ec3704dc92854e": 1
+    },
+    "09-zh": {
+      "81db2de1435bb01bcc41a41e0873c537573135823e14ee5688ec3704dc92854e": 1
+    },
+    "10-exact": {
+      "dff67fcd31c0adb34a4864adc8348b5c937731fcfddc749ec9b883866f481d55": 1
+    },
+    "10-phrase": {
+      "dff67fcd31c0adb34a4864adc8348b5c937731fcfddc749ec9b883866f481d55": 1
+    },
+    "10-paraphrase": {
+      "dff67fcd31c0adb34a4864adc8348b5c937731fcfddc749ec9b883866f481d55": 1
+    },
+    "10-zh": {
+      "dff67fcd31c0adb34a4864adc8348b5c937731fcfddc749ec9b883866f481d55": 1
+    },
+    "11-exact": {
+      "cfefaabd40f3f94b6c656937cd003dff666f7de72b300427ebfd25f1c12c6d60": 1
+    },
+    "11-phrase": {
+      "cfefaabd40f3f94b6c656937cd003dff666f7de72b300427ebfd25f1c12c6d60": 1
+    },
+    "11-paraphrase": {
+      "cfefaabd40f3f94b6c656937cd003dff666f7de72b300427ebfd25f1c12c6d60": 1
+    },
+    "11-zh": {
+      "cfefaabd40f3f94b6c656937cd003dff666f7de72b300427ebfd25f1c12c6d60": 1
+    },
+    "none-0": {},
+    "none-1": {},
+    "none-2": {},
+    "none-3": {}
+  }
+}

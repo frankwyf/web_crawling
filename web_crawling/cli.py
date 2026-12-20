@@ -2,7 +2,7 @@ import argparse
 import os
 import sys
 
-from . import __version__
+from . import __version__, corpus_cli
 from .benchmark import run_benchmark_suite
 from .core import (
     BLUE_COLOR,
@@ -28,6 +28,7 @@ from .core import (
     index,
     print_index,
 )
+from .corpus import build_snapshot, save_snapshot
 from .demo import run_demo
 from .storage import validate_output_paths
 from .webui import run_web_ui
@@ -68,9 +69,17 @@ def handle_command(
     crawl_mode=DEFAULT_CRAWL_MODE,
     async_concurrency=DEFAULT_ASYNC_CONCURRENCY,
     profile=DEFAULT_CRAWL_PROFILE,
+    corpus_file=None,
+    dataset_id=None,
 ):
     if command == 'build':
         validate_output_paths(index_path, report_file)
+        if corpus_file:
+            if not dataset_id:
+                raise ValueError('--corpus-file requires --dataset-id')
+            validate_output_paths(index_path, corpus_file)
+            validate_output_paths(report_file, corpus_file)
+        documents = []
         pages_content, urls, num_links = crawl_website_by_mode(
             base_url,
             politeness_interval,
@@ -78,8 +87,12 @@ def handle_command(
             crawl_mode=crawl_mode,
             concurrency=async_concurrency,
             profile=profile,
+            document_sink=documents.append if corpus_file else None,
         )
+        snapshot = build_snapshot(dataset_id, documents) if corpus_file and documents else None
         index_data = build_index(pages_content, index_path, urls, num_links)
+        if snapshot:
+            save_snapshot(corpus_file, snapshot)
         crawl_stats = get_last_crawl_stats()
         _print_crawl_stats(crawl_stats)
         generate_crawl_report(report_file, pages_content, urls, num_links, index_data, crawl_stats)
@@ -219,8 +232,11 @@ def parse_args():
     )
 
     subparsers = parser.add_subparsers(dest='command')
+    corpus_commands = corpus_cli.add_commands(subparsers)
     subparsers.add_parser('interactive', parents=[common_args], help='Start the interactive shell.')
-    subparsers.add_parser('build', parents=[common_args], help='Crawl the site and rebuild the inverted index.')
+    build_parser = subparsers.add_parser('build', parents=[common_args], help='Crawl the site and rebuild the inverted index.')
+    build_parser.add_argument('--corpus-file', help='Optional document snapshot output.')
+    build_parser.add_argument('--dataset-id', help='Dataset identifier for the optional snapshot.')
     subparsers.add_parser('load', parents=[common_args], help='Load the index file and validate it can be read.')
 
     print_parser = subparsers.add_parser('print', parents=[common_args], help='Print index entries for a single word.')
@@ -232,6 +248,7 @@ def parse_args():
     web_parser = subparsers.add_parser('web', parents=[common_args], help='Start the local web UI.')
     web_parser.add_argument('--host', default=DEFAULT_WEB_HOST, help='Host for the web UI server.')
     web_parser.add_argument('--port', type=int, default=DEFAULT_WEB_PORT, help='Port for the web UI server.')
+    web_parser.add_argument('--access-log', help='Optional local request statistics log path; search terms are omitted.')
 
     subparsers.add_parser('benchmark', parents=[benchmark_args], help='Run search performance benchmark suite.')
     demo_parser = subparsers.add_parser('demo', help='Build an index from bundled HTML without network access.')
@@ -239,6 +256,7 @@ def parse_args():
     demo_parser.add_argument('--report-file', default='demo_report.json', help='Output crawl report path.')
 
     args = parser.parse_args()
+    args.corpus_commands = corpus_commands
     return parser.parse_args(['interactive']) if args.command is None else args
 
 
@@ -247,7 +265,9 @@ def main():
     command = args.command or 'interactive'
 
     try:
-        if command == 'demo':
+        if command in getattr(args, 'corpus_commands', set()):
+            corpus_cli.run(args)
+        elif command == 'demo':
             run_demo(args.index_file, args.report_file)
             print(f'Offline demo ready: {args.index_file}; report: {args.report_file}')
         elif command == 'interactive':
@@ -272,6 +292,8 @@ def main():
                 crawl_mode=args.crawl_mode,
                 async_concurrency=args.async_concurrency,
                 profile=args.profile,
+                corpus_file=args.corpus_file,
+                dataset_id=args.dataset_id,
             )
         elif command == 'load':
             handle_command(
@@ -310,7 +332,10 @@ def main():
                 profile=args.profile,
             )
         elif command == 'web':
-            run_web_ui(args.index_file, args.host, args.port)
+            if args.access_log:
+                run_web_ui(args.index_file, args.host, args.port, log_file_path=args.access_log)
+            else:
+                run_web_ui(args.index_file, args.host, args.port)
         elif command == 'benchmark':
             summary = run_benchmark_suite(
                 index_path=args.index_file,

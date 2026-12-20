@@ -31,6 +31,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+semantic = [
+  "numpy>=1.26,<3",
+  "onnx>=1.16,<2",
+  "onnxruntime>=1.20,<2",
+  "tokenizers>=0.20,<1"
+]
 dev = [
   "build==1.2.2.post1",
   "coverage==7.6.1",
@@ -79,7 +85,7 @@ branch = true
 [tool.coverage.report]
 show_missing = true
 skip_covered = false
-fail_under = 65
+fail_under = 95
 
 [tool.ruff]
 line-length = 120

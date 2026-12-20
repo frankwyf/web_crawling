@@ -171,9 +171,9 @@ def test_dashboard_insights_aggregate_requests(tmp_path):
     assert insights['requests']['total'] == 2
     assert insights['requests']['search_total'] == 1
     assert insights['requests']['export_total'] == 1
-    assert insights['top_queries'][0]['label'] == 'hello'
+    assert insights['top_queries'] == []
     assert insights['top_buckets'][0]['label'] == 'per_word'
-    assert insights['engagement']['unique_queries'] >= 1
+    assert insights['engagement']['unique_queries'] == 0
     assert 'p95_latency_ms' in insights['requests']
     assert insights['daily_volume']
 
@@ -206,7 +206,7 @@ def test_insights_export_returns_csv_report(tmp_path):
     assert disposition.endswith('.csv')
     assert 'section,label,value' in body
     assert 'requests,total,' in body
-    assert 'top_queries,hello,' in body
+    assert 'top_queries,hello,' not in body
 
 
 def test_insights_export_rejects_invalid_format():

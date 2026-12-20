@@ -66,9 +66,12 @@
         {% for section in sections %}
           <article class="section-list">
             <h2>{{ section.title }}</h2>
-            {% for item in section.items %}
+                {% for item in section['items'] %}
               <div class="row">
-                <div><strong>Page {{ item.page }}</strong> - <a class="url" href="{{ item.url }}" target="_blank" rel="noreferrer">{{ item.url }}</a></div>
+                <div><strong>Page {{ item.page }}</strong> -
+                  {% if item.url|safe_link %}<a class="url" href="{{ item.url|safe_link }}" target="_blank" rel="noreferrer">{{ item.url }}</a>
+                  {% else %}{{ item.url }}{% endif %}
+                </div>
                 <div class="score">Occurrence: {{ item.frequency }} | Score: {{ item.score }}</div>
               </div>
             {% endfor %}

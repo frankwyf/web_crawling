@@ -2,6 +2,8 @@
 
 The v0.2 release establishes reliable data files, offline onboarding, installed-package checks and gated releases. The project remains pre-1.0. The following priorities are ordered by user impact, not treated as completed features.
 
+The [AI and security audit](ai-security-audit.md) and [implementation roadmap](ai-security-upgrade.md) expand these priorities into reviewable work packages, starting with the request boundary. The [Luna handoff](luna-upgrade-prompts.md) contains a prompt for each package.
+
 ## Next: responsible request policy
 
 Implement a shared request policy for sync and async modes: robots decisions, identifiable User-Agent, bounded retries including Retry-After, a host-wide request interval and HTML/content-size limits. Enforce redirect policy before each hop. Acceptance: offline transport fixtures prove equivalent decisions, no unapproved origin requests and bounded request counts under 429/503/timeouts. Define opt-out behavior explicitly without changing profiles accidentally.

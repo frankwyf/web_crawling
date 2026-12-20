@@ -8,19 +8,32 @@ import pytest
 from web_crawling import core
 
 
+async def close_async_response():
+    pass
+
+
 class FakeRedirectSession:
     def __init__(self, responses):
         self.responses = responses
 
     def get(self, url, **kwargs):
-        return self.responses.get(
+        if url.endswith('/robots.txt'):
+            return SimpleNamespace(url=url, status_code=404, headers={}, close=lambda: None,
+                                   iter_content=lambda **kwargs: iter(()), encoding='utf-8')
+        response = self.responses.get(
             url,
             SimpleNamespace(
                 url=url,
+                status_code=200,
+                headers={},
+                close=lambda: None,
                 text='<span class="text">fallback</span>',
                 raise_for_status=lambda: None,
             ),
         )
+        response.encoding = 'utf-8'
+        response.iter_content = lambda **kwargs: iter([response.text.encode()])
+        return response
 
     def close(self):
         pass
@@ -41,10 +54,31 @@ class FakeAsyncRedirectClient:
             url,
             SimpleNamespace(
                 url=url,
+                status_code=200,
+                headers={},
+                aclose=close_async_response,
                 text='<span class="text">fallback</span>',
                 raise_for_status=lambda: None,
             ),
         )
+
+    def build_request(self, method, url, **kwargs):
+        return url
+
+    async def send(self, url, **kwargs):
+        if url.endswith('/robots.txt'):
+            response = SimpleNamespace(url=url, status_code=404, headers={}, aclose=close_async_response)
+            content = ''
+        else:
+            response = await self.get(url)
+            content = response.text
+
+        async def chunks(**kwargs):
+            yield content.encode()
+
+        response.aiter_bytes = chunks
+        response.encoding = 'utf-8'
+        return response
 
 
 FIXTURE_DIR = Path(__file__).parent / 'fixtures'
@@ -228,6 +262,7 @@ def test_sitemap_candidates_keep_query_pages_and_drop_tracking_parameters():
     ]
     response = SimpleNamespace(
         status_code=200,
+        close=lambda: None,
         text='<urlset>' + ''.join(f'<url><loc>{escape(url)}</loc></url>' for url in sitemap_urls) + '</urlset>',
         url='https://example.com/sitemap.xml',
     )
@@ -319,6 +354,7 @@ def test_sitemap_candidates_reject_cross_origin_seeds():
     ]
     response = SimpleNamespace(
         status_code=200,
+        close=lambda: None,
         text='<urlset>' + ''.join(f'<url><loc>{escape(url)}</loc></url>' for url in sitemap_urls) + '</urlset>',
         url='https://example.com/sitemap.xml',
     )
@@ -330,6 +366,7 @@ def test_sitemap_candidates_reject_cross_origin_seeds():
 def test_sitemap_candidates_reject_cross_origin_redirect(monkeypatch):
     response = SimpleNamespace(
         status_code=200,
+        close=lambda: None,
         text='<urlset><url><loc>https://example.com/injected</loc></url></urlset>',
         url='https://offsite.example/sitemap.xml',
     )
@@ -350,7 +387,10 @@ def test_crawler_uses_final_same_origin_redirect_url_for_relative_links(monkeypa
     child_url = 'https://example.com/redirected/next'
 
     def response(url, html):
-        return SimpleNamespace(url=url, text=html, raise_for_status=lambda: None)
+        return SimpleNamespace(
+            url=url, text=html, status_code=200, headers={}, close=lambda: None,
+            aclose=close_async_response, raise_for_status=lambda: None
+        )
 
     responses = {
         login_url: response(login_url, '<span class="text">login</span>'),
@@ -379,7 +419,10 @@ def test_crawler_rejects_cross_origin_redirects(monkeypatch, mode):
     base_url = 'https://example.com'
 
     def response(url, html):
-        return SimpleNamespace(url=url, text=html, raise_for_status=lambda: None)
+        return SimpleNamespace(
+            url=url, text=html, status_code=200, headers={}, close=lambda: None,
+            aclose=close_async_response, raise_for_status=lambda: None
+        )
 
     responses = {
         login_url: response(login_url, '<span class="text">login</span>'),
