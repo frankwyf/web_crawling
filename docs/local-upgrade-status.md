@@ -2,7 +2,7 @@
 
 ## State on 2026-12-20
 
-Work is in the local branch `codex/local-upgrade-2026`, based on v0.2.0 / `1c6491e`. Existing planning documents were retained. Changes remain uncommitted. No push, merge, tag, release or deployment was performed.
+Work is in the local branch `codex/local-upgrade-2026`, based on v0.2.0 / `1c6491e`. Existing planning documents were retained. The upgrade was committed on the feature branch for PR #6. Remote CI passed on commit dfbd1f1. Release publication is tracked separately.
 
 | Work | Local evidence | Remaining verification |
 | --- | --- | --- |

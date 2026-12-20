@@ -5,7 +5,7 @@
 
 A small Python HTML crawler and inverted-index search tool with a CLI, local web UI, JSON API, and offline benchmark. Crawl an authorized same-origin site, save a portable JSON index, then search it without contacting the site again.
 
-**Status:** pre-1.0, intended for learning, local search, and small authorized crawls. Python 3.10–3.12 is tested on Linux; Python 3.12 is also tested on macOS and Windows. The search API and existing index field names remain compatible in v0.2.0.
+**Status:** pre-1.0, intended for learning, local search, and small authorized crawls. Python 3.10–3.12 is tested on Linux; Python 3.12 is also tested on macOS and Windows. The search API and existing index field names remain compatible with v0.2.0.
 
 ## Try it offline
 
