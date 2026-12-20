@@ -38,7 +38,7 @@ semantic = [
   "tokenizers>=0.20,<1"
 ]
 dev = [
-  "build==1.2.2.post1",
+  "build==1.6.1",
   "coverage==7.6.1",
   "pytest==8.3.2",
   "ruff==0.6.9",
