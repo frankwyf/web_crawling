@@ -6,20 +6,24 @@ import re
 import shlex
 import time
 from collections import Counter, OrderedDict
+from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlencode
+from threading import RLock
+from urllib.parse import urlencode, urlparse
 
 from flask import Flask, Response, jsonify, render_template, request
+from werkzeug.serving import WSGIRequestHandler
 
 from .benchmark import load_benchmark_history
-from .core import BLUE_COLOR, ensure_index_loaded, index, search_query
+from .core import BLUE_COLOR, index, search_query
+from .storage import read_index, validate_index
 
 _CACHE_MAX_SIZE = 128
-_SEARCH_CACHE = OrderedDict()
 _SUPPORTED_SORTS = {'relevance', 'frequency_desc', 'score_desc', 'page_asc', 'page_desc'}
 _SUPPORTED_BUCKETS = {'all', 'conjunctive', 'term_at_a_time', 'per_word'}
 _EXPORT_LIMIT_MAX = 100
+_QUERY_MAX = 512
 _DEFAULT_LIMIT = 20
 _LOG_LINE_PREFIX = re.compile(r'^(?P<timestamp>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+(?P<rest>.*)$')
 _DEFAULT_CRAWL_REPORT_PATH = 'crawl_report.json'
@@ -30,17 +34,17 @@ def _normalize_query(query):
     return ' '.join(query.strip().lower().split())
 
 
-def _cached_search(query):
+def _cached_search(query, index, cache, lock):
     cache_key = _normalize_query(query)
-    if cache_key in _SEARCH_CACHE:
-        _SEARCH_CACHE.move_to_end(cache_key)
-        return _SEARCH_CACHE[cache_key], True
-
-    result = search_query(query, index)
-    _SEARCH_CACHE[cache_key] = result
-    if len(_SEARCH_CACHE) > _CACHE_MAX_SIZE:
-        _SEARCH_CACHE.popitem(last=False)
-    return result, False
+    with lock:
+        if cache_key in cache:
+            cache.move_to_end(cache_key)
+            return cache[cache_key], True
+        result = search_query(query, index)
+        cache[cache_key] = result
+        if len(cache) > _CACHE_MAX_SIZE:
+            cache.popitem(last=False)
+        return result, False
 
 
 def _parse_positive_int(raw_value, default_value, field_name, max_value):
@@ -215,7 +219,32 @@ def _to_csv_text(payload):
         for item in payload.get('per_word', []):
             writer.writerow({'bucket': 'per_word', **item})
 
+    return _spreadsheet_safe_csv(output.getvalue())
+
+
+def _spreadsheet_safe_csv(text):
+    rows = csv.reader(io.StringIO(text))
+    output = io.StringIO()
+    writer = csv.writer(output)
+    for row in rows:
+        writer.writerow([
+            "'" + value if (value.startswith(('\t', '\r', '\n')) or
+                            value.lstrip().startswith(('=', '+', '-', '@'))) and
+                           not re.fullmatch(r'-?\d+(?:\.\d+)?', value) else value
+            for value in row
+        ])
     return output.getvalue()
+
+
+def _safe_link(value):
+    try:
+        parsed = urlparse(value)
+        if parsed.scheme in {'http', 'https'} and parsed.hostname and parsed.username is None and parsed.password is None:
+            parsed.port
+            return value
+    except ValueError:
+        pass
+    return None
 
 
 def _dashboard_to_csv_text(dashboard):
@@ -239,7 +268,7 @@ def _dashboard_to_csv_text(dashboard):
 
     writer.writerow({'section': 'generated_at', 'label': 'generated_at', 'value': dashboard.get('generated_at', '')})
     writer.writerow({'section': 'generated_at', 'label': 'log_files', 'value': len(dashboard.get('log_files', []))})
-    return output.getvalue()
+    return _spreadsheet_safe_csv(output.getvalue())
 
 
 def _pagination_for_ui(payload):
@@ -322,10 +351,13 @@ def _parse_access_log_line(line):
 
 def _load_access_log_records(log_path):
     records = []
-    for file_path in _dashboard_log_files(log_path):
+    for file_path in _dashboard_log_files(log_path)[-30:]:
         if not file_path.exists():
             continue
-        for line in file_path.read_text(encoding='utf-8').splitlines():
+        with file_path.open('rb') as handle:
+            handle.seek(max(0, file_path.stat().st_size - 1024 * 1024))
+            lines = handle.read(1024 * 1024).decode('utf-8', errors='replace').splitlines()
+        for line in lines:
             record = _parse_access_log_line(line)
             if record:
                 records.append(record)
@@ -366,7 +398,7 @@ def _percentile(values, percentile):
     return lower_value + (upper_value - lower_value) * (rank - lower)
 
 
-def _build_dashboard_payload(log_path):
+def _build_dashboard_payload(log_path, index):
     records = _load_access_log_records(log_path)
     total_requests = len(records)
     search_requests = [record for record in records if record.get('endpoint') == '/api/search']
@@ -486,12 +518,14 @@ def _write_access_log(log_path, endpoint, status_code, took_ms, cached):
     if not log_path:
         return
     timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    query = request.args.get('q', '').replace('\n', ' ')
-    page = request.args.get('page', '')
-    limit = request.args.get('limit', '')
-    sort_mode = request.args.get('sort', '')
-    bucket = request.args.get('bucket', '')
-    output_format = request.args.get('format', '')
+    query = ''
+    page = _parse_positive_int(request.args.get('page'), 1, 'page', 100000)[0] or ''
+    limit = _parse_positive_int(request.args.get('limit'), _DEFAULT_LIMIT, 'limit', 200)[0] or ''
+    sort_mode = _parse_sort(request.args.get('sort'))[0] or ''
+    bucket = _parse_bucket(request.args.get('bucket'))[0] or ''
+    output_format = request.args.get('format', '').lower()
+    if output_format not in {'json', 'csv'}:
+        output_format = ''
     line = (
         f"{timestamp} method={request.method} endpoint={endpoint} status={status_code} "
         f"took_ms={took_ms:.3f} cached={cached} query=\"{query}\" page={page} limit={limit} "
@@ -507,26 +541,31 @@ def _write_access_log(log_path, endpoint, status_code, took_ms, cached):
 def create_app(
     index_path=None,
     index_data=None,
-    log_file_path='logs/access_{date}.log',
+    log_file_path=None,
     crawl_report_path=_DEFAULT_CRAWL_REPORT_PATH,
     perf_history_path=_DEFAULT_PERF_HISTORY_PATH,
 ):
     app = Flask(__name__, template_folder='templates')
+    app.jinja_env.filters['safe_link'] = _safe_link
     app.config['LOG_FILE_PATH'] = log_file_path
     app.config['CRAWL_REPORT_PATH'] = crawl_report_path
     app.config['PERF_HISTORY_PATH'] = perf_history_path
 
     if index_data is not None:
-        _SEARCH_CACHE.clear()
-        index.clear()
-        index.update(index_data)
+        validate_index(index_data)
+        app_index = deepcopy(index_data)
     elif index_path:
-        ensure_index_loaded(index_path)
-        _SEARCH_CACHE.clear()
+        app_index = read_index(index_path)
+    else:
+        app_index = deepcopy(index)
+    search_cache = OrderedDict()
+    cache_lock = RLock()
 
     @app.get('/')
     def home():
         query = request.args.get('q', '').strip()
+        if len(query) > _QUERY_MAX:
+            return 'Query exceeds 512 characters', 400
         sections = []
         error = None
         page, page_error = _parse_positive_int(request.args.get('page'), 1, 'page', 100000)
@@ -546,7 +585,7 @@ def create_app(
 
         if query and not error:
             started = time.perf_counter()
-            result, cached = _cached_search(query)
+            result, cached = _cached_search(query, app_index, search_cache, cache_lock)
             took_ms = round((time.perf_counter() - started) * 1000, 3)
             payload = _to_json_payload(query, result, page, limit, took_ms, cached, sort_mode, bucket)
             sections = _result_sections_from_payload(query, payload)
@@ -585,11 +624,11 @@ def create_app(
 
     @app.get('/health')
     def health():
-        return {'status': 'ok', 'index_words': len(index), 'cache_size': len(_SEARCH_CACHE)}
+        return {'status': 'ok', 'index_words': len(app_index), 'cache_size': len(search_cache)}
 
     @app.get('/api/insights')
     def api_insights():
-        payload = _build_dashboard_payload(app.config.get('LOG_FILE_PATH'))
+        payload = _build_dashboard_payload(app.config.get('LOG_FILE_PATH'), app_index)
         payload['crawl_report'] = _load_crawl_report(app.config.get('CRAWL_REPORT_PATH'))
         return jsonify(payload)
 
@@ -619,7 +658,7 @@ def create_app(
             _write_access_log(app.config.get('LOG_FILE_PATH'), endpoint, 400, took, False)
             return jsonify({'error': 'format must be json or csv'}), 400
 
-        dashboard = _build_dashboard_payload(app.config.get('LOG_FILE_PATH'))
+        dashboard = _build_dashboard_payload(app.config.get('LOG_FILE_PATH'), app_index)
         took_ms = round((time.perf_counter() - started) * 1000, 3)
 
         stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -641,13 +680,13 @@ def create_app(
 
     @app.get('/dashboard')
     def dashboard():
-        payload = _build_dashboard_payload(app.config.get('LOG_FILE_PATH'))
+        payload = _build_dashboard_payload(app.config.get('LOG_FILE_PATH'), app_index)
         payload['crawl_report'] = _load_crawl_report(app.config.get('CRAWL_REPORT_PATH'))
         return render_template('dashboard.html', dashboard=payload)
 
     @app.get('/portfolio')
     def portfolio():
-        dashboard_payload = _build_dashboard_payload(app.config.get('LOG_FILE_PATH'))
+        dashboard_payload = _build_dashboard_payload(app.config.get('LOG_FILE_PATH'), app_index)
         crawl_report = _load_crawl_report(app.config.get('CRAWL_REPORT_PATH'))
         perf_history = load_benchmark_history(app.config.get('PERF_HISTORY_PATH'))
         return render_template(
@@ -663,6 +702,8 @@ def create_app(
         started = time.perf_counter()
         endpoint = '/api/search'
         query = request.args.get('q', '').strip()
+        if len(query) > _QUERY_MAX:
+            return jsonify({'error': 'Query exceeds 512 characters'}), 400
         if not query:
             took = (time.perf_counter() - started) * 1000
             _write_access_log(app.config.get('LOG_FILE_PATH'), endpoint, 400, took, False)
@@ -691,7 +732,7 @@ def create_app(
             _write_access_log(app.config.get('LOG_FILE_PATH'), endpoint, 400, took, False)
             return jsonify({'error': bucket_error}), 400
 
-        result, cached = _cached_search(query)
+        result, cached = _cached_search(query, app_index, search_cache, cache_lock)
         took_ms = round((time.perf_counter() - started) * 1000, 3)
         payload = _to_json_payload(query, result, page, limit, took_ms, cached, sort_mode, bucket)
         _write_access_log(app.config.get('LOG_FILE_PATH'), endpoint, 200, took_ms, cached)
@@ -702,6 +743,8 @@ def create_app(
         started = time.perf_counter()
         endpoint = '/api/export'
         query = request.args.get('q', '').strip()
+        if len(query) > _QUERY_MAX:
+            return jsonify({'error': 'Query exceeds 512 characters'}), 400
         output_format = request.args.get('format', 'json').strip().lower()
 
         if not query:
@@ -736,7 +779,7 @@ def create_app(
             _write_access_log(app.config.get('LOG_FILE_PATH'), endpoint, 400, took, False)
             return jsonify({'error': bucket_error}), 400
 
-        result, cached = _cached_search(query)
+        result, cached = _cached_search(query, app_index, search_cache, cache_lock)
         took_ms = round((time.perf_counter() - started) * 1000, 3)
         payload = _to_json_payload(query, result, page, limit, took_ms, cached, sort_mode, bucket)
 
@@ -760,8 +803,14 @@ def create_app(
     return app
 
 
-def run_web_ui(index_path, host, port):
-    app = create_app(index_path=index_path)
+class PrivateRequestHandler(WSGIRequestHandler):
+    def log_request(self, code='-', size='-'):
+        path = self.path.split('?', 1)[0]
+        self.log('info', '"%s %s %s" %s %s', self.command, path, self.request_version, code, size)
+
+
+def run_web_ui(index_path, host, port, log_file_path=None):
+    app = create_app(index_path=index_path, log_file_path=log_file_path)
 
     print(BLUE_COLOR + f"Starting web UI at http://{host}:{port}" + '\033[0m')
-    app.run(host=host, port=port)
+    app.run(host=host, port=port, request_handler=PrivateRequestHandler)

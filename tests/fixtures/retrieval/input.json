@@ -1,0 +1,77 @@
+{
+  "dataset_id": "synthetic-docs-v1",
+  "documents": [
+    {
+      "url": "https://docs.example.test/topic/0",
+      "title": "Password reset",
+      "text": "Reset a forgotten password using the recovery email link.",
+      "fetched_at": "2026-12-01T00:00:00+00:00"
+    },
+    {
+      "url": "https://docs.example.test/topic/1",
+      "title": "API tokens",
+      "text": "Rotate API tokens by creating a replacement and revoking the old token.",
+      "fetched_at": "2026-12-01T00:00:00+00:00"
+    },
+    {
+      "url": "https://docs.example.test/topic/2",
+      "title": "Backup restore",
+      "text": "Restore a database backup from the nightly archive.",
+      "fetched_at": "2026-12-01T00:00:00+00:00"
+    },
+    {
+      "url": "https://docs.example.test/topic/3",
+      "title": "Cache expiry",
+      "text": "Cache entries expire after the configured time to live.",
+      "fetched_at": "2026-12-01T00:00:00+00:00"
+    },
+    {
+      "url": "https://docs.example.test/topic/4",
+      "title": "Search filters",
+      "text": "Filter search results by document category.",
+      "fetched_at": "2026-12-01T00:00:00+00:00"
+    },
+    {
+      "url": "https://docs.example.test/topic/5",
+      "title": "Audit logs",
+      "text": "Audit logs record administrative changes and timestamps.",
+      "fetched_at": "2026-12-01T00:00:00+00:00"
+    },
+    {
+      "url": "https://docs.example.test/topic/6",
+      "title": "Queue retry",
+      "text": "Retry failed queue jobs with exponential backoff.",
+      "fetched_at": "2026-12-01T00:00:00+00:00"
+    },
+    {
+      "url": "https://docs.example.test/topic/7",
+      "title": "TLS certificates",
+      "text": "Renew TLS certificates before their expiration date.",
+      "fetched_at": "2026-12-01T00:00:00+00:00"
+    },
+    {
+      "url": "https://docs.example.test/topic/8",
+      "title": "File export",
+      "text": "Export search results as CSV or JSON files.",
+      "fetched_at": "2026-12-01T00:00:00+00:00"
+    },
+    {
+      "url": "https://docs.example.test/topic/9",
+      "title": "Crawl policy",
+      "text": "Robots rules control which pages the crawler may fetch.",
+      "fetched_at": "2026-12-01T00:00:00+00:00"
+    },
+    {
+      "url": "https://docs.example.test/topic/10",
+      "title": "User roles",
+      "text": "Assign read only roles to users who cannot edit documents.",
+      "fetched_at": "2026-12-01T00:00:00+00:00"
+    },
+    {
+      "url": "https://docs.example.test/topic/11",
+      "title": "Job schedule",
+      "text": "Schedule nightly jobs using the scheduler configuration.",
+      "fetched_at": "2026-12-01T00:00:00+00:00"
+    }
+  ]
+}

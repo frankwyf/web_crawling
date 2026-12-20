@@ -5,7 +5,7 @@
 
 A small Python HTML crawler and inverted-index search tool with a CLI, local web UI, JSON API, and offline benchmark. Crawl an authorized same-origin site, save a portable JSON index, then search it without contacting the site again.
 
-**Status:** pre-1.0, intended for learning, local search, and small authorized crawls. Python 3.10–3.12 is tested on Linux; Python 3.12 is also tested on macOS and Windows. The search API and existing index field names remain compatible in v0.2.0.
+**Status:** pre-1.0, intended for learning, local search, and small authorized crawls. Python 3.10–3.12 is tested on Linux; Python 3.12 is also tested on macOS and Windows. The search API and existing index field names remain compatible with v0.2.0.
 
 ## Try it offline
 
@@ -67,13 +67,13 @@ The explicit Quotes to Scrape profile preserves the original selectors and `/log
 python -m web_crawling build --base-url https://quotes.toscrape.com --profile quotes --max-pages 50
 ```
 
-Add `--crawl-mode async --async-concurrency 4` for asynchronous crawling. The returned/indexed pages and discovered links must match the starting scheme, hostname and effective port. Redirect responses are checked after the HTTP client follows them; this is **not** a network sandbox or SSRF defense.
+Add `--crawl-mode async --async-concurrency 4` for asynchronous crawling. Pages, links and redirect targets must match the starting scheme, hostname and effective port. Redirect targets are checked before sending the next request. This is not network isolation or a complete SSRF defense.
 
 Query parameters that distinguish content are preserved, including their order and repetitions. Form encoding normalizes spaces to `+`. Case-insensitive `utm_*`, `gclid`, `dclid`, `fbclid`, `msclkid`, `mc_cid`, and `mc_eid` are removed; unknown fields such as `ref` remain. Query ordering can therefore still create distinct crawl URLs.
 
 Flat namespaced and unnamespaced sitemap URL sets are supported using the Python standard library. Malformed XML is ignored; recursive sitemap indexes are not traversed.
 
-**Crawl responsibly:** obtain authorization and check the site's terms and robots policy yourself. Automatic robots enforcement, host-wide async rate limiting and async retry parity are not implemented yet. Sync mode retries selected transient HTTP failures. Use the local UI with trusted indexes and URLs; its Flask development server is not a hardened public service.
+**Crawl responsibly:** obtain authorization and check the site's terms. Both modes apply robots rules, shared request spacing, bounded retries and response limits. The local UI is intended for trusted operators. See the [local upgrade guide](docs/local-upgrade-guide.md) for limits, privacy, experimental corpus search and semantic setup.
 
 ## Data and command contract
 
@@ -96,4 +96,4 @@ python scripts/check_package.py --dist dist --venv "$TMPDIR/package-smoke"
 
 The last command installs the built wheel and its dependencies into a new disposable environment; choose a new external-SSD path for local use. Tests reject non-loopback socket connections and use fixtures/Mocks. CI enforces branch coverage of at least 65%, checks five OS/Python combinations, builds/installs packages on all three operating systems, and audits installed dependencies with pip-audit. The dependency audit contacts the advisory service; crawler and search tests remain offline. Release tags rerun these gates before publication.
 
-See [contributing](CONTRIBUTING.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md), [release procedure](docs/releasing.md), [changelog](CHANGELOG.md), and [security policy](SECURITY.md). Licensed under [MIT](LICENSE).
+See [contributing](CONTRIBUTING.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md), [release procedure](docs/releasing.md), [local upgrade checkpoint](docs/local-upgrade-status.md), [changelog](CHANGELOG.md), and [security policy](SECURITY.md). Licensed under [MIT](LICENSE).

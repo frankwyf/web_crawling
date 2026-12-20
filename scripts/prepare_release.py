@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import sys
 import tarfile
 import zipfile
@@ -9,7 +10,7 @@ from email.parser import BytesParser
 from pathlib import Path
 
 
-def prepare_release(directory, tag):
+def prepare_release(directory, tag, require_sbom=False):
     wheels = list(directory.glob('*.whl'))
     sources = list(directory.glob('*.tar.gz'))
     if len(wheels) != 1 or len(sources) != 1:
@@ -28,7 +29,17 @@ def prepare_release(directory, tag):
     for metadata in (wheel_metadata, source_metadata):
         if metadata['Name'] != 'web-crawling-search' or tag != f'v{metadata["Version"]}':
             raise ValueError(f'Tag {tag} does not match distribution {metadata["Name"]} {metadata["Version"]}')
-    checksums = ''.join(f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n' for path in sorted(wheels + sources))
+    sboms = list(directory.glob('sbom-*.json'))
+    if require_sbom:
+        if len(sboms) != 1 or sboms[0].name != 'sbom-linux-py312.json':
+            raise ValueError('Release requires the Linux Python 3.12 runtime SBOM')
+        sbom = json.loads(sboms[0].read_text(encoding='utf-8'))
+        component = sbom.get('metadata', {}).get('component', {})
+        if (sbom.get('bomFormat') != 'CycloneDX' or component.get('name') != 'web-crawling-search'
+                or component.get('version') != wheel_metadata['Version']):
+            raise ValueError('SBOM does not match the distribution')
+    checksums = ''.join(f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n'
+                        for path in sorted(wheels + sources + sboms))
     (directory / 'SHA256SUMS').write_text(checksums, encoding='utf-8')
     print(f'{tag}: distribution metadata matches; SHA256SUMS written')
 
@@ -37,9 +48,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dist', type=Path, default=Path('dist'))
     parser.add_argument('--tag', required=True)
+    parser.add_argument('--require-sbom', action='store_true')
     args = parser.parse_args()
     try:
-        prepare_release(args.dist, args.tag)
+        prepare_release(args.dist, args.tag, args.require_sbom)
     except (OSError, ValueError) as error:
         print(f'Release validation failed: {error}', file=sys.stderr)
         raise SystemExit(1) from error

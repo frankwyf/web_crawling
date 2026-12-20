@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0]
+
+### Added
+
+- Versioned local document snapshots, optional ONNX and loopback Ollama embeddings, hybrid ranking and labeled evaluation.
+- Opt-in similarity filtering and real-model comparison tooling.
+- Crawl budgets, robots handling, isolated search UI state and runtime SBOM generation.
+
+### Security
+
+- Validate redirect destinations before requests, bound response sizes and retries, and restrict local model endpoints.
+- Pin workflow actions and separate release provenance permissions.
+
+### Compatibility
+
+- Existing keyword indexes, CLI and Quotes profile remain available. Semantic retrieval is experimental and opt-in.
+- Local model files are supplied separately. Synthetic evaluation does not establish production quality.
+
 ## [0.2.0] - 2026-10-22
 
 ### Added

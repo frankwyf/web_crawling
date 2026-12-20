@@ -2,8 +2,10 @@ import asyncio
 import re
 import time
 import xml.etree.ElementTree as ET
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
+from functools import wraps
 from typing import Optional
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse
 
@@ -11,8 +13,8 @@ import requests
 from bs4 import BeautifulSoup
 from requests.adapters import HTTPAdapter
 from tqdm import tqdm
-from urllib3.util import Retry
 
+from .crawl_policy import ACTIVE_POLICY, CrawlBudget, CrawlPolicy, PolicyDenied, origin_url, retry_delay
 from .storage import atomic_write_json, read_index, validate_index
 
 try:
@@ -35,8 +37,10 @@ DEFAULT_WEB_HOST = '127.0.0.1'
 DEFAULT_WEB_PORT = 8000
 REQUEST_TIMEOUT = 15
 CONNECT_TIMEOUT = 5
+MAX_REDIRECTS = 5
+REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 REQUEST_HEADERS = {
-    'User-Agent': 'PortfolioWebCrawler/1.0 (+https://quotes.toscrape.com)'
+    'User-Agent': 'PortfolioWebCrawler/1.0 (+https://github.com/frankwyf/web_crawling)'
 }
 MAX_RETRIES = 3
 RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
@@ -62,6 +66,8 @@ class CrawlStats:
     discovered_links: int
     sitemap_seeds: int
     duration_seconds: float
+    request_attempts: int = 0
+    policy_denials: int = 0
 
 
 @dataclass(frozen=True)
@@ -74,22 +80,56 @@ class _FetchedPage:
 LAST_CRAWL_STATS: Optional[CrawlStats] = None
 
 
+class CrawlerSession(requests.Session):
+    def resolve_redirects(self, *args, **kwargs):
+        # Requests prepares Response.next even when redirects are disabled.
+        # That preparation consumes the redirect body. The crawler owns redirects.
+        if kwargs.get('yield_requests'):
+            return iter(())
+        return super().resolve_redirects(*args, **kwargs)
+
+
 def _build_session():
-    session = requests.Session()
-    retry = Retry(
-        total=MAX_RETRIES,
-        connect=MAX_RETRIES,
-        read=MAX_RETRIES,
-        backoff_factor=0.4,
-        status_forcelist=RETRY_STATUS_CODES,
-        allowed_methods={'GET', 'HEAD'},
-        raise_on_status=False,
-    )
-    adapter = HTTPAdapter(max_retries=retry)
+    session = CrawlerSession()
+    session.trust_env = False
+    adapter = HTTPAdapter(max_retries=0)
     session.mount('http://', adapter)
     session.mount('https://', adapter)
     session.headers.update(REQUEST_HEADERS)
     return session
+
+
+def _with_crawl_policy(func):
+    """Give each crawl its own budget, including tasks and sitemap requests."""
+    import inspect
+
+    def activate(args, kwargs):
+        policy = kwargs.get('policy') or CrawlPolicy()
+        interval = kwargs.get('politeness_interval', args[1] if len(args) > 1 else 0)
+        budget = CrawlBudget(policy, interval)
+        return budget, ACTIVE_POLICY.set(budget)
+
+    def finish(budget, token):
+        ACTIVE_POLICY.reset(token)
+
+    if inspect.iscoroutinefunction(func):
+        @wraps(func)
+        async def async_wrapper(*args, **kwargs):
+            budget, token = activate(args, kwargs)
+            try:
+                return await func(*args, **kwargs)
+            finally:
+                finish(budget, token)
+        return async_wrapper
+
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        budget, token = activate(args, kwargs)
+        try:
+            return func(*args, **kwargs)
+        finally:
+            finish(budget, token)
+    return wrapper
 
 
 def _normalize_url(base_url, href):
@@ -97,9 +137,14 @@ def _normalize_url(base_url, href):
         return None
     if href.startswith('#'):
         return None
-    normalized = urljoin(base_url, href)
-    parsed = urlparse(normalized)
-    if parsed.scheme not in {'http', 'https'}:
+    try:
+        normalized = urljoin(base_url, href)
+        parsed = urlparse(normalized)
+        if (parsed.scheme not in {'http', 'https'} or not parsed.hostname
+                or parsed.username is not None or parsed.password is not None):
+            return None
+        parsed.port
+    except ValueError:
         return None
 
     query_params = parse_qsl(parsed.query, keep_blank_values=True)
@@ -137,6 +182,203 @@ def _is_same_origin(base_url, candidate):
         return False
 
 
+def _allowed_request_url(base_url, candidate):
+    try:
+        parsed = urlparse(candidate)
+        return (
+            parsed.username is None
+            and parsed.password is None
+            and _is_same_origin(base_url, candidate)
+        )
+    except ValueError:
+        return False
+
+
+def _redirect_target(base_url, current_url, response, visited):
+    if response.status_code not in REDIRECT_STATUSES:
+        return None
+    location = response.headers.get('Location', '').strip()
+    if not location or len(visited) > MAX_REDIRECTS:
+        raise ValueError('Missing redirect location or redirect limit exceeded')
+    target = urljoin(current_url, location)
+    if not _allowed_request_url(base_url, target) or target in visited:
+        raise ValueError('Rejected redirect target')
+    return target
+
+
+def _check_content_type(response, allowed, budget):
+    content_type = response.headers.get('Content-Type', '').split(';', 1)[0].strip().lower()
+    if content_type and content_type not in allowed:
+        if budget:
+            budget.denials += 1
+        raise PolicyDenied('Unexpected response content type')
+
+
+def _read_sync(response, limit, budget):
+    chunks = []
+    size = 0
+    for chunk in response.iter_content(chunk_size=16384):
+        if budget:
+            budget.check_time()
+        size += len(chunk)
+        if size > limit:
+            if budget:
+                budget.denials += 1
+            raise PolicyDenied('Response exceeds byte budget')
+        chunks.append(chunk)
+    return b''.join(chunks).decode(response.encoding or 'utf-8', errors='replace')
+
+
+async def _read_async(response, limit, budget):
+    chunks = []
+    size = 0
+    async for chunk in response.aiter_bytes(chunk_size=16384):
+        if budget:
+            budget.check_time()
+        size += len(chunk)
+        if size > limit:
+            if budget:
+                budget.denials += 1
+            raise PolicyDenied('Response exceeds byte budget')
+        chunks.append(chunk)
+    return b''.join(chunks).decode(response.encoding or 'utf-8', errors='replace')
+
+
+def _ensure_robots_sync(url, session, budget):
+    origin = origin_url(url)
+    if origin not in budget.robots:
+        try:
+            response = _request_sync(origin + '/robots.txt', session, robots=True)
+            try:
+                text = ''
+                if 200 <= response.status_code < 300:
+                    _check_content_type(response, {'text/plain'}, budget)
+                    text = _read_sync(response, budget.policy.robots_bytes, budget)
+                budget.remember_robots(origin, response.status_code, text)
+            finally:
+                response.close()
+        except (requests.RequestException, ValueError):
+            budget.remember_robots(origin, 503, '')
+    budget.robots_allowed(url)
+
+
+async def _ensure_robots_async(url, client, budget):
+    origin = origin_url(url)
+    async with budget._robots_lock:
+        if origin not in budget.robots:
+            try:
+                response = await _request_async(origin + '/robots.txt', client, robots=True)
+                try:
+                    text = ''
+                    if 200 <= response.status_code < 300:
+                        _check_content_type(response, {'text/plain'}, budget)
+                        text = await _read_async(response, budget.policy.robots_bytes, budget)
+                    budget.remember_robots(origin, response.status_code, text)
+                finally:
+                    await response.aclose()
+            except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+                budget.remember_robots(origin, 503, '')
+    budget.robots_allowed(url)
+
+
+def _request_sync(url, session, robots=False):
+    if not _allowed_request_url(url, url):
+        raise ValueError('Rejected request URL')
+    budget = ACTIVE_POLICY.get()
+    if budget and not robots:
+        _ensure_robots_sync(url, session, budget)
+    current = url
+    visited = {current}
+    retries = 0
+    delay = 0
+    while True:
+        if not _allowed_request_url(url, current):
+            raise ValueError('Rejected request URL')
+        if budget:
+            if not robots:
+                budget.robots_allowed(current)
+            budget.wait(delay)
+            delay = 0
+        try:
+            response = session.get(
+                current, timeout=(CONNECT_TIMEOUT, REQUEST_TIMEOUT), allow_redirects=False, stream=True
+            )
+        except requests.RequestException:
+            if not budget or retries >= budget.policy.max_retries:
+                raise
+            delay = 0.4 * (2 ** retries)
+            retries += 1
+            continue
+        if budget and response.status_code in RETRY_STATUS_CODES and retries < budget.policy.max_retries:
+            delay = retry_delay(response.headers.get('Retry-After')) or 0.4 * (2 ** retries)
+            response.close()
+            retries += 1
+            continue
+        if not _allowed_request_url(url, str(response.url)):
+            response.close()
+            raise ValueError('Rejected response URL')
+        try:
+            target = _redirect_target(url, str(response.url), response, visited)
+        except ValueError:
+            response.close()
+            raise
+        if target is None:
+            return response
+        response.close()
+        visited.add(target)
+        current = target
+
+
+async def _request_async(url, client, robots=False):
+    if not _allowed_request_url(url, url):
+        raise ValueError('Rejected request URL')
+    budget = ACTIVE_POLICY.get()
+    if budget and not robots:
+        await _ensure_robots_async(url, client, budget)
+    current = url
+    visited = {current}
+    retries = 0
+    delay = 0
+    while True:
+        if not _allowed_request_url(url, current):
+            raise ValueError('Rejected request URL')
+        try:
+            if budget:
+                if not robots:
+                    budget.robots_allowed(current)
+                await budget.wait_async(delay)
+                delay = 0
+                request = client.build_request('GET', current, timeout=httpx.Timeout(REQUEST_TIMEOUT, connect=CONNECT_TIMEOUT))
+                response = await client.send(request, stream=True, follow_redirects=False)
+            else:
+                response = await client.get(
+                    current, timeout=httpx.Timeout(REQUEST_TIMEOUT, connect=CONNECT_TIMEOUT), follow_redirects=False
+                )
+        except httpx.TransportError:
+            if not budget or retries >= budget.policy.max_retries:
+                raise
+            delay = 0.4 * (2 ** retries)
+            retries += 1
+            continue
+        if budget and response.status_code in RETRY_STATUS_CODES and retries < budget.policy.max_retries:
+            delay = retry_delay(response.headers.get('Retry-After')) or 0.4 * (2 ** retries)
+            await response.aclose()
+            retries += 1
+            continue
+        try:
+            if not _allowed_request_url(url, str(response.url)):
+                raise ValueError('Rejected response URL')
+            target = _redirect_target(url, str(response.url), response, visited)
+        except ValueError:
+            await response.aclose()
+            raise
+        if target is None:
+            return response
+        await response.aclose()
+        visited.add(target)
+        current = target
+
+
 def _extract_internal_links(html_content, current_url, base_url):
     soup = BeautifulSoup(html_content, 'html.parser')
     links = set()
@@ -155,10 +397,17 @@ def _sitemap_candidates(base_url, session):
         return set()
 
     try:
-        response = session.get(sitemap_url, timeout=(CONNECT_TIMEOUT, REQUEST_TIMEOUT))
-        if response.status_code >= 400 or not _is_same_origin(base_url, response.url):
-            return set()
-        root = ET.fromstring(response.text)
+        response = _request_sync(sitemap_url, session)
+        try:
+            if response.status_code >= 400 or not _is_same_origin(base_url, response.url):
+                return set()
+            budget = ACTIVE_POLICY.get()
+            if budget:
+                _check_content_type(response, {'application/xml', 'text/xml', 'text/plain'}, budget)
+            text = _read_sync(response, budget.policy.sitemap_bytes, budget) if budget else response.text
+            root = ET.fromstring(text)
+        finally:
+            response.close()
         if root.tag.rsplit('}', 1)[-1] != 'urlset':
             return set()
         urls = set()
@@ -169,23 +418,28 @@ def _sitemap_candidates(base_url, session):
             if normalized and _is_same_origin(base_url, normalized):
                 urls.add(normalized)
         return urls
-    except (requests.RequestException, ET.ParseError):
+    except (requests.RequestException, ET.ParseError, ValueError):
         return set()
 
 
 def _fetch_page_result(url, politeness_interval, session=None):
     http = session or _build_session()
     try:
-        response = http.get(url, timeout=(CONNECT_TIMEOUT, REQUEST_TIMEOUT))
-        response.raise_for_status()
-        resolution_url = str(response.url)
-        if not _is_same_origin(url, resolution_url):
-            print(RED_COLOR + f"Rejected cross-origin redirect: {url} -> {resolution_url}" + END_COLOR)
-            return None
-        final_url = _normalize_url(url, resolution_url)
-        if not final_url:
-            return None
-        time.sleep(politeness_interval)
+        response = _request_sync(url, http)
+        try:
+            response.raise_for_status()
+            resolution_url = str(response.url)
+            final_url = _normalize_url(url, resolution_url)
+            if not final_url:
+                return None
+            budget = ACTIVE_POLICY.get()
+            if budget:
+                _check_content_type(response, {'text/html', 'application/xhtml+xml'}, budget)
+            html = _read_sync(response, budget.policy.html_bytes, budget) if budget else response.text
+        finally:
+            response.close()
+        if not ACTIVE_POLICY.get():
+            time.sleep(politeness_interval)
     except requests.RequestException as e:
         print(RED_COLOR + f"Failed to fetch page: {url}" + END_COLOR)
         print(e)
@@ -194,7 +448,10 @@ def _fetch_page_result(url, politeness_interval, session=None):
         print(RED_COLOR + f"Failed to resolve final URL for page: {url}" + END_COLOR)
         print(e)
         return None
-    return _FetchedPage(response.text, final_url, resolution_url)
+    finally:
+        if session is None:
+            http.close()
+    return _FetchedPage(html, final_url, resolution_url)
 
 
 def fetch_page(url, politeness_interval, session=None):
@@ -204,22 +461,22 @@ def fetch_page(url, politeness_interval, session=None):
 
 async def _fetch_page_result_async(url, politeness_interval, client):
     try:
-        response = await client.get(
-            url,
-            timeout=httpx.Timeout(REQUEST_TIMEOUT, connect=CONNECT_TIMEOUT),
-            follow_redirects=True,
-        )
-        response.raise_for_status()
-        resolution_url = str(response.url)
-        if not _is_same_origin(url, resolution_url):
-            print(RED_COLOR + f"Rejected cross-origin redirect: {url} -> {resolution_url}" + END_COLOR)
-            return None
-        final_url = _normalize_url(url, resolution_url)
-        if not final_url:
-            return None
-        if politeness_interval > 0:
+        response = await _request_async(url, client)
+        try:
+            response.raise_for_status()
+            resolution_url = str(response.url)
+            final_url = _normalize_url(url, resolution_url)
+            if not final_url:
+                return None
+            budget = ACTIVE_POLICY.get()
+            if budget:
+                _check_content_type(response, {'text/html', 'application/xhtml+xml'}, budget)
+            html = await _read_async(response, budget.policy.html_bytes, budget) if budget else response.text
+        finally:
+            await response.aclose()
+        if politeness_interval > 0 and not ACTIVE_POLICY.get():
             await asyncio.sleep(politeness_interval)
-    except httpx.HTTPError as e:
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
         print(RED_COLOR + f"Failed to fetch page: {url}" + END_COLOR)
         print(e)
         return None
@@ -227,7 +484,7 @@ async def _fetch_page_result_async(url, politeness_interval, client):
         print(RED_COLOR + f"Failed to resolve final URL for page: {url}" + END_COLOR)
         print(e)
         return None
-    return _FetchedPage(response.text, final_url, resolution_url)
+    return _FetchedPage(html, final_url, resolution_url)
 
 
 async def fetch_page_async(url, politeness_interval, client):
@@ -330,7 +587,18 @@ def extract_text(html_content, profile=DEFAULT_CRAWL_PROFILE):
     return _tokenize_text(extracted_text), len(outward_links)
 
 
-def _initial_crawl_urls(base_url, profile, sitemap_urls=()):
+def _document_record(html, url):
+    soup = BeautifulSoup(html, 'html.parser')
+    title = soup.title.get_text(' ', strip=True) if soup.title else ''
+    if soup.title:
+        soup.title.decompose()
+    text = _extract_generic_text(soup)
+    if not text.strip():
+        return None
+    return dict(url=url, title=title, text=text, fetched_at=datetime.now().astimezone().isoformat())
+
+
+def _initial_crawl_urls(base_url, profile, sitemap_urls=(), max_pending=None):
     _validate_crawl_profile(profile)
 
     base_seed = _normalize_url(base_url, base_url) or base_url.rstrip('/')
@@ -340,17 +608,24 @@ def _initial_crawl_urls(base_url, profile, sitemap_urls=()):
         if login_seed:
             initial_seeds.insert(0, login_seed)
 
+    if max_pending is not None and len(initial_seeds) > max_pending:
+        initial_seeds = [base_seed]
     initial_seed_set = set(initial_seeds)
     sitemap_seeds = sorted(set(sitemap_urls) - initial_seed_set)
+    if max_pending is not None:
+        sitemap_seeds = sitemap_seeds[:max(0, max_pending - len(initial_seeds))]
     return initial_seeds + sitemap_seeds, len(sitemap_seeds)
 
 
+@_with_crawl_policy
 def crawl_website(
     base_url,
     politeness_interval,
     max_pages=150,
     include_sitemap=True,
     profile=DEFAULT_CRAWL_PROFILE,
+    document_sink=None,
+    policy=None,
 ):
     global LAST_CRAWL_STATS
     _validate_crawl_profile(profile)
@@ -368,7 +643,7 @@ def crawl_website(
 
     def append_page(target_url):
         nonlocal total_discovered_links
-        if target_url in seen_urls:
+        if target_url in seen_urls or target_url in failed_urls:
             return None
 
         fetched_page = _fetch_page_result(target_url, politeness_interval, session=session)
@@ -382,6 +657,10 @@ def crawl_website(
             return None
 
         html_content = fetched_page.html
+        if document_sink:
+            record = _document_record(html_content, canonical_url)
+            if record:
+                document_sink(record)
         words, links = extract_text(html_content, profile=profile)
         if profile == 'quotes' and (canonical_url.endswith('/login') or '/login/' in canonical_url):
             words.append('login')
@@ -394,23 +673,30 @@ def crawl_website(
         internal_links = _extract_internal_links(html_content, fetched_page.resolution_url, base_url)
         total_discovered_links += len(internal_links)
         for item in sorted(internal_links):
-            if item not in seen_urls:
+            if (item not in seen_urls and item not in failed_urls and item not in pending_urls
+                    and len(pending_urls) < ACTIVE_POLICY.get().policy.max_pending):
                 pending_urls.append(item)
         return html_content
 
-    sitemap_urls = set()
-    if include_sitemap:
-        sitemap_urls = _sitemap_candidates(base_url, session)
-    pending_urls, sitemap_seed_count = _initial_crawl_urls(base_url, profile, sitemap_urls)
+    try:
+        sitemap_urls = set()
+        if include_sitemap:
+            sitemap_urls = _sitemap_candidates(base_url, session)
+        pending_urls, sitemap_seed_count = _initial_crawl_urls(
+            base_url, profile, sitemap_urls, max_pending=ACTIVE_POLICY.get().policy.max_pending
+        )
 
-    with tqdm(desc='Crawling Pages', dynamic_ncols=True) as pbar:
-        while pending_urls and len(pages) < max_pages:
-            page_url = pending_urls.pop(0)
-            html_content = append_page(page_url)
-            if not html_content:
-                continue
-            pbar.update(1)
-            pbar.set_postfix_str(f"Pages Crawled: {len(pages)}")
+        with tqdm(desc='Crawling Pages', dynamic_ncols=True) as pbar:
+            while pending_urls and len(pages) < max_pages and not ACTIVE_POLICY.get().exhausted():
+                page_url = pending_urls.pop(0)
+                html_content = append_page(page_url)
+                if not html_content:
+                    continue
+                pbar.update(1)
+                pbar.set_postfix_str(f"Pages Crawled: {len(pages)}")
+
+    finally:
+        session.close()
 
     finished_stamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     duration_seconds = round(time.perf_counter() - started_at, 3)
@@ -430,12 +716,22 @@ def crawl_website(
         discovered_links=total_discovered_links,
         sitemap_seeds=sitemap_seed_count,
         duration_seconds=duration_seconds,
+        request_attempts=ACTIVE_POLICY.get().attempts,
+        policy_denials=ACTIVE_POLICY.get().denials,
     )
 
-    session.close()
     return pages, page_urls, page_links
 
 
+def _sitemap_with_session(base_url):
+    session = _build_session()
+    try:
+        return _sitemap_candidates(base_url, session)
+    finally:
+        session.close()
+
+
+@_with_crawl_policy
 async def crawl_website_async(
     base_url,
     politeness_interval,
@@ -443,6 +739,8 @@ async def crawl_website_async(
     include_sitemap=True,
     concurrency=DEFAULT_ASYNC_CONCURRENCY,
     profile=DEFAULT_CRAWL_PROFILE,
+    document_sink=None,
+    policy=None,
 ):
     global LAST_CRAWL_STATS
 
@@ -465,20 +763,18 @@ async def crawl_website_async(
 
     sitemap_urls = set()
     if include_sitemap:
-        sitemap_session = _build_session()
-        try:
-            sitemap_urls = _sitemap_candidates(base_url, sitemap_session)
-        finally:
-            sitemap_session.close()
-    pending_urls, sitemap_seed_count = _initial_crawl_urls(base_url, profile, sitemap_urls)
+        sitemap_urls = await asyncio.to_thread(_sitemap_with_session, base_url)
+    pending_urls, sitemap_seed_count = _initial_crawl_urls(
+        base_url, profile, sitemap_urls, max_pending=ACTIVE_POLICY.get().policy.max_pending
+    )
 
-    async with httpx.AsyncClient(headers=REQUEST_HEADERS, follow_redirects=True) as client:
+    async with httpx.AsyncClient(headers=REQUEST_HEADERS, follow_redirects=False, trust_env=False) as client:
         with tqdm(desc='Crawling Pages (async)', dynamic_ncols=True) as pbar:
-            while pending_urls and len(pages) < max_pages:
+            while pending_urls and len(pages) < max_pages and not ACTIVE_POLICY.get().exhausted():
                 batch = []
                 while pending_urls and len(batch) < concurrency and len(pages) + len(batch) < max_pages:
                     candidate = pending_urls.pop(0)
-                    if candidate in seen_urls or candidate in in_flight:
+                    if candidate in seen_urls or candidate in in_flight or candidate in failed_urls:
                         continue
                     batch.append(candidate)
                     in_flight.add(candidate)
@@ -502,6 +798,10 @@ async def crawl_website_async(
                         continue
 
                     html_content = fetched_page.html
+                    if document_sink:
+                        record = _document_record(html_content, canonical_url)
+                        if record:
+                            document_sink(record)
                     words, links = extract_text(html_content, profile=profile)
                     if profile == 'quotes' and (canonical_url.endswith('/login') or '/login/' in canonical_url):
                         words.append('login')
@@ -514,7 +814,9 @@ async def crawl_website_async(
                     internal_links = _extract_internal_links(html_content, fetched_page.resolution_url, base_url)
                     total_discovered_links += len(internal_links)
                     for item in sorted(internal_links):
-                        if item not in seen_urls and item not in in_flight:
+                        if (item not in seen_urls and item not in in_flight and item not in failed_urls
+                                and item not in pending_urls
+                                and len(pending_urls) < ACTIVE_POLICY.get().policy.max_pending):
                             pending_urls.append(item)
 
                     pbar.update(1)
@@ -538,6 +840,8 @@ async def crawl_website_async(
         discovered_links=total_discovered_links,
         sitemap_seeds=sitemap_seed_count,
         duration_seconds=duration_seconds,
+        request_attempts=ACTIVE_POLICY.get().attempts,
+        policy_denials=ACTIVE_POLICY.get().denials,
     )
 
     return pages, page_urls, page_links
@@ -551,6 +855,8 @@ def crawl_website_by_mode(
     crawl_mode=DEFAULT_CRAWL_MODE,
     concurrency=DEFAULT_ASYNC_CONCURRENCY,
     profile=DEFAULT_CRAWL_PROFILE,
+    policy=None,
+    document_sink=None,
 ):
     if crawl_mode == 'async':
         return asyncio.run(
@@ -561,6 +867,8 @@ def crawl_website_by_mode(
                 include_sitemap=include_sitemap,
                 concurrency=concurrency,
                 profile=profile,
+                policy=policy,
+                document_sink=document_sink,
             )
         )
     return crawl_website(
@@ -569,6 +877,8 @@ def crawl_website_by_mode(
         max_pages=max_pages,
         include_sitemap=include_sitemap,
         profile=profile,
+        policy=policy,
+        document_sink=document_sink,
     )
 
 
@@ -634,34 +944,23 @@ def print_index(word, index_data):
 
 
 def page_rank(page_set, case):
-    ranked_result = set()
-    if case == 0:
-        for doc in page_set:
-            final_score = 0
-            for item in page_set:
-                if doc[0] != item[0]:
-                    score = 1 / (len(page_set) * max(item[3], 1))
-                    final_score += score
-            ranked_result.add((doc[0], doc[1], doc[2], final_score))
-        ranked_result = sorted(ranked_result, key=lambda x: (-x[2], -x[3], x[0]))
-    if case == 1:
-        for docs in page_set:
-            final_score = 0
-            for item in page_set:
-                if docs[0] != item[0]:
-                    score = 1 / (len(page_set) * max(item[4], 1))
-                    final_score += score
-            ranked_result.add((docs[0], docs[1], docs[2], docs[3], final_score))
-        ranked_result = sorted(ranked_result, key=lambda x: (-x[2], -x[4], x[0]))
-    if case == 2:
-        for docs in page_set:
-            final_score = 0
-            for item in page_set:
-                if docs[0] != item[0]:
-                    score = 1 / (len(page_set) * max(item[3], 1))
-                    final_score += score
-            ranked_result.add((docs[0], docs[1], docs[2], final_score, docs[4]))
-    return ranked_result
+    # Each score is the sum of the other pages' link weights. Aggregate once
+    # so common queries do not require a quadratic pass over the result set.
+    if case in (0, 1, 2) and page_set:
+        link_index = 4 if case == 1 else 3
+        weights = {}
+        for item in page_set:
+            weights[item[0]] = weights.get(item[0], 0.0) + 1 / (len(page_set) * max(item[link_index], 1))
+        total = sum(weights.values())
+        scores = {page: max(0.0, total - weight) for page, weight in weights.items()}
+        if case == 0:
+            return sorted(((r[0], r[1], r[2], scores[r[0]]) for r in page_set),
+                          key=lambda x: (-x[2], -round(x[3], 12), x[0]))
+        if case == 1:
+            return sorted(((r[0], r[1], r[2], r[3], scores[r[0]]) for r in page_set),
+                          key=lambda x: (-x[2], -round(x[4], 12), x[0]))
+        return {(r[0], r[1], r[2], scores[r[0]], r[4]) for r in page_set}
+    return [] if case in (0, 1) else set()
 
 
 def each_word_rank(item, query_words):
@@ -703,42 +1002,25 @@ def search_query(query, index_data):
         for doc in index_data[first_word]:
             phrase_result.add((doc['Page'], doc['URL'], doc['Frequency'], tuple(doc['Positions']), doc['Links']))
 
-        for word in query_words[1:]:
-            if word in index_data:
-                word_docs = set()
-                for doc in index_data[word]:
-                    word_docs.add((doc['Page'], doc['URL'], doc['Frequency'], tuple(doc['Positions']), doc['Links']))
+        required = Counter(query_words)
+        frequencies = {
+            word: {doc['Page']: doc['Frequency'] for doc in index_data.get(word, [])}
+            for word in required
+        }
+        for page, url, _frequency, _positions, links in phrase_result:
+            if all(frequencies[word].get(page, 0) >= count for word, count in required.items()):
+                occurrence = sum(frequencies[word][page] for word in required)
+                any_order_result.add((page, url, occurrence, links))
 
-                for doc in phrase_result:
-                    occurrence = doc[2]
-                    for item in word_docs:
-                        if doc[0] == item[0]:
-                            occurrence += item[2]
-                    if occurrence != doc[2]:
-                        any_order_result.add((doc[0], doc[1], occurrence, doc[4]))
-
-        for word in query_words[1:]:
-            if word in index_data:
-                word_docs = set()
-                for doc in index_data[word]:
-                    word_docs.add((doc['Page'], doc['URL'], doc['Frequency'], tuple(doc['Positions']), doc['Links']))
-
-                filtered_docs = set()
-                for result_doc in phrase_result:
-                    phrase_count = 0
-                    for word_doc in word_docs:
-                        if result_doc[0] == word_doc[0]:
-                            for item in result_doc[3]:
-                                for item2 in word_doc[3]:
-                                    if item + 1 == item2:
-                                        phrase_count += 1
-                                        for item3 in word_doc[3]:
-                                            if item2 + 1 == item3:
-                                                phrase_count += 1
-
-                    if phrase_count != 0:
-                        filtered_docs.add((result_doc[0], result_doc[1], phrase_count, result_doc[3], result_doc[4]))
-                phrase_result = filtered_docs
+        for offset, word in enumerate(query_words[1:], 1):
+            positions_by_page = {doc['Page']: set(doc['Positions']) for doc in index_data.get(word, [])}
+            filtered_docs = set()
+            for page, url, _frequency, starts, links in phrase_result:
+                positions = positions_by_page.get(page, set())
+                matching = tuple(start for start in starts if start + offset in positions)
+                if matching:
+                    filtered_docs.add((page, url, len(matching), matching, links))
+            phrase_result = filtered_docs
 
     duplicate_any_order = set()
     duplicate_each_query = set()
@@ -842,6 +1124,8 @@ def get_last_crawl_stats():
         'discovered_links': LAST_CRAWL_STATS.discovered_links,
         'sitemap_seeds': LAST_CRAWL_STATS.sitemap_seeds,
         'duration_seconds': LAST_CRAWL_STATS.duration_seconds,
+        'request_attempts': LAST_CRAWL_STATS.request_attempts,
+        'policy_denials': LAST_CRAWL_STATS.policy_denials,
     }
 
 
