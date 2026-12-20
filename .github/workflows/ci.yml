@@ -57,7 +57,7 @@ jobs:
       - name: Benchmark replay
         run: python -m web_crawling benchmark --index-file invert_index.json --history-file logs/perf_history.jsonl --runs 2
       - name: Upload benchmark history
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: perf-${{ matrix.os }}-${{ matrix.python-version }}
           path: logs/perf_history.jsonl
@@ -81,7 +81,7 @@ jobs:
           python -m pip_audit --strict --no-deps --disable-pip -r audit-requirements.txt --format=json --output dependency-audit.json
       - name: Upload audit result
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dependency-audit
           path: |
@@ -114,7 +114,7 @@ jobs:
           "${{ runner.temp }}/web-crawling-package-smoke/bin/python" -m pip install packaging==25.0
           "${{ runner.temp }}/web-crawling-package-smoke/bin/python" scripts/runtime_sbom.py --output dist/sbom-linux-py312.json
       - name: Upload distributions
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.os }}
           path: dist/
