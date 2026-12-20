@@ -40,7 +40,7 @@ semantic = [
 dev = [
   "build==1.2.2.post1",
   "coverage==7.6.1",
-  "pytest==8.3.2",
+  "pytest==9.2.0",
   "ruff==0.6.9",
   "tox==4.27.0"
 ]
