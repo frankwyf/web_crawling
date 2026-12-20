@@ -1,6 +1,6 @@
 # Roadmap toward a mature small-site search project
 
-The v0.2 release establishes reliable data files, offline onboarding, installed-package checks and gated releases. The project remains pre-1.0. The following priorities are ordered by user impact, not treated as completed features.
+The v0.3.0 release implements the request policy, app isolation and experimental local retrieval described below. See [post-release validation](post-release-validation.md) for the evidence and remaining limits. The v0.2 release establishes reliable data files, offline onboarding, installed-package checks and gated releases. The project remains pre-1.0. The following priorities are ordered by user impact, not treated as completed features.
 
 The [AI and security audit](ai-security-audit.md) and [implementation roadmap](ai-security-upgrade.md) expand these priorities into reviewable work packages, starting with the request boundary. The [Luna handoff](luna-upgrade-prompts.md) contains a prompt for each package.
 

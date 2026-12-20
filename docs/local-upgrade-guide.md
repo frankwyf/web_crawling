@@ -52,7 +52,7 @@ Keyword is the default. Semantic mode reports errors; hybrid reports keyword fal
 
 Python 3.10 remains in the existing support metadata and CI matrix. Its upstream support has ended. The proposed 3.11 minimum is a separate compatibility decision after CI verifies the replacement matrix. See [the upgrade roadmap](ai-security-upgrade.md) and [the local checkpoint](local-upgrade-status.md).
 
-The release workflow checks tag and distribution metadata, requires the Linux Python 3.12 default-runtime SBOM, and requests build provenance in a separate permissions-scoped job. The SBOM describes that installed runtime dependency closure, excluding optional semantic dependencies and tools. Remote signing and installation-end verification require a successful GitHub run.
+The release workflow checks tag and distribution metadata, requires the Linux Python 3.12 default-runtime SBOM, and requests build provenance in a separate permissions-scoped job. The SBOM describes that installed runtime dependency closure, excluding optional semantic dependencies and tools. The v0.3.0 release workflow completed signing and publication. Independent verification instructions and evidence are recorded in the post-release validation report.
 
 ## Reproducing a real-model comparison
 
@@ -68,3 +68,15 @@ The report contains per-group ranking metrics, latency, model load and vector bu
 The optional `--min-similarity` flag on corpus-search, corpus-evaluate and the comparison script filters vector candidates by cosine similarity. It can reduce false positives and also discard relevant results. Hybrid search can still return keyword matches. The default leaves the filter disabled. Calibrate on separate labeled data.
 
 For an explicitly selected local model, run the opt-in smoke test with `WEB_CRAWLING_TEST_MODEL=/path/to/verified-model python -m pytest tests/test_real_encoder.py`. Normal CI skips this test and never downloads a model. See [the checkpoint](local-upgrade-status.md) for measured results and limitations.
+
+## Independent documentation evaluation
+
+The optional `scripts.evaluate_kubernetes` experiment uses 14 sections from the Kubernetes website, with original English and Chinese queries and two no-answer cases. Download the five Markdown files at revision `62f19daf4d8c5966182d190f17f7f97ee6597a43` from `content/en/docs/concepts/configuration/` into an external directory. The source is licensed under [CC BY 4.0](https://github.com/kubernetes/website/blob/62f19daf4d8c5966182d190f17f7f97ee6597a43/LICENSE). Attribute Kubernetes contributors, retain the license, and identify section extraction and text normalization when redistributing. The source text is not bundled.
+
+```sh
+python -m scripts.evaluate_kubernetes --source /external/kubernetes --model-dir /external/verified-model --output /external/evaluation
+```
+
+The source files are `configmap.md`, `secret.md`, `manage-resources-containers.md`, `organize-cluster-access-kubeconfig.md` and `windows-resource-management.md`. The pinned revision is recorded in the report. This is a small manually labeled external-text check, not a representative production holdout.
+
+The evaluation uses a `?section=` suffix as a stable local document identifier. It does not name a Kubernetes API parameter. To open a section, replace the query with the corresponding heading anchor. For example, [ConfigMap object](https://kubernetes.io/docs/concepts/configuration/configmap/#configmap-object). The source is Kubernetes website contributors, with headings and text extracted and whitespace normalized. Queries and judgments were written for this experiment.
